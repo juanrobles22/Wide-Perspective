@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wide Perspective — The Underground Knowledge Exchange</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@300;400;500&family=Cabinet+Grotesk:wght@300;400;500;700&display=swap" rel="stylesheet">
+
+<!-- Firebase -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getFirestore, collection, addDoc, getDocs, doc, setDoc, getDoc, query, where, deleteDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
+  import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBbwW6IAsa_e1WCcMPa-BYXcaUUJEsXiS4",
+    authDomain: "wideperspective-ede6a.firebaseapp.com",
+    projectId: "wideperspective-ede6a",
+    storageBucket: "wideperspective-ede6a.firebasestorage.app",
+    messagingSenderId: "1011791924217",
+    appId: "1:1011791924217:web:35ac4d971d2af961e28b28",
+    measurementId: "G-BW2E46M8GD"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const storage = getStorage(app);
+  const auth = getAuth(app);
+
+  window.firebase_db = db;
+  window.firebase_storage = storage;
+  window.firebase_auth = auth;
+  window.firebase_fns = { collection, addDoc, getDocs, doc, setDoc, getDoc, query, where, deleteDoc, updateDoc, serverTimestamp, ref, uploadBytes, getDownloadURL, deleteObject, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged };
+
+  // Auth state listener
+  onAuthStateChanged(auth, (user) => {
+    window.currentUser = user;
+    if (user) {
+      document.querySelectorAll('.auth-show').forEach(el => el.style.display = 'flex');
+      document.querySelectorAll('.auth-hide').forEach(el => el.style.display = 'none');
+      document.getElementById('user-email-display') && (document.getElementById('user-email-display').textContent = user.email);
+      loadUserData(user);
+    } else {
+      document.querySelectorAll('.auth-show').forEach(el => el.style.display = 'none');
+      document.querySelectorAll('.auth-hide').forEach(el => el.style.display = 'flex');
+    }
+  });
+
+  async function loadUserData(user) {
+    const { doc: docFn, getDoc: getDocFn } = window.firebase_fns;
+    try {
+      const userSnap = await getDocFn(docFn(db, "users", user.uid));
+      if (userSnap.exists()) {
+        window.currentUserData = userSnap.data();
+      }
+    } catch(e) {}
+  }
+
+  window.loadClassrooms = async function() {
+    const { collection: col, getDocs: gd } = window.firebase_fns;
+    try {
+      const snap = await gd(col(db, "classrooms"));
+      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    } catch(e) { return []; }
+  };
+
+  window.loadAssignments = async function(classroomId) {
+    const { collection: col, getDocs: gd, query: q, where: w } = window.firebase_fns;
+    try {
+      const ref = col(db, "assignments");
+      const qr = q(ref, w("classroomId", "==", classroomId));
+      const snap = await gd(qr);
+      return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    } catch(e) { return []; }
+  };
+
+  window.searchAssignments = async function(term) {
+    const { collection: col, getDocs: gd } = window.firebase_fns;
+    try {
+      const snap = await gd(col(db, "assignments"));
+      const all = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      return all.filter(a => a.title?.toLowerCase().includes(term.toLowerCase()) || a.subject?.toLowerCase().includes(term.toLowerCase()));
+    } catch(e) { return []; }
+  };
+
+  window.registerUser = async function(email, password) {
+    const { createUserWithEmailAndPassword: cup, doc: docFn, setDoc: sd, serverTimestamp: st } = window.firebase_fns;
+    const cred = await cup(auth, email, password);
+    await sd(docFn(db, "users", cred.user.uid), {
+      email,
+      uid: cred.user.uid,
+      createdAt: st(),
+      plan: "free_trial",
+      trialStart: new Date().toISOString(),
+      totalPaid: 0,
+      purchases: [],
+      subscriptions: [],
+      banned: false
+    });
+    return cred.user;
+  };
+
+  window.loginUser = async function(email, password) {
+    const { signInWithEmailAndPassword: sip } = window.firebase_fns;
+    const cred = await sip(auth, email, password);
+    return cred.user;
+  };
+
+  window.logoutUser = async function() {
+    const { signOut: so } = window.firebase_fns;
+    await so(auth);
+  };
+
+  window.recordPurchase = async function(userId, itemId, itemName, amount, type) {
+    const { doc: docFn, getDoc: gd, updateDoc: ud, serverTimestamp: st } = window.firebase_fns;
+    const { addDoc, collection: col } = window.firebase_fns;
+    await addDoc(col(db, "transactions"), {
+      userId, itemId, itemName, amount, type,
+      timestamp: st()
+    });
+    const userRef = docFn(db, "users", userId);
+    const snap = await gd(userRef);
+    if (snap.exists()) {
+      const data = snap.data();
+      await ud(userRef, {
+        totalPaid: (data.totalPaid || 0) + amount,
+        purchases: [...(data.purchases || []), { itemId, itemName, amount, type, date: new Date().toISOString() }]
+      });
+    }
+  };
+
+  console.log("Firebase loaded successfully.");
+</script>
+
+<style>
+:root {
+  --bg: #060810;
+  --surface: rgba(255,255,255,0.04);
+  --surface2: rgba(255,255,255,0.08);
+  --border: rgba(255,255,255,0.08);
+  --border2: rgba(255,255,255,0.15);
+  --accent: #7DF9C2;
+  --accent2: #4FC3F7;
+  --accent3: #B39DDB;
+  --text: #F0F4FF;
+  --text-muted: rgba(240,244,255,0.5);
+  --glass: rgba(10,15,30,0.7);
+  --glow: 0 0 40px rgba(125,249,194,0.15);
+  --shadow: 0 20px 60px rgba(0,0,0,0.6);
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+html { font-size: 16px; scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Cabinet Grotesk', sans-serif;
+  min-height: 100vh;
+  overflow-x: hidden;
+  cursor: default;
+  /* Anti-screenshot overlay */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* ANTI-SCREENSHOT / SCREEN SHARE */
+@media print { body { display: none !important; } }
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 2px,
+    rgba(125,249,194,0.012) 2px,
+    rgba(125,249,194,0.012) 4px
+  );
+  pointer-events: none;
+  z-index: 9997;
+}
+
+/* Watermark layer */
+.watermark {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  pointer-events: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 100px;
+  padding: 60px;
+  overflow: hidden;
+}
+.watermark span {
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: rgba(125,249,194,0.035);
+  transform: rotate(-30deg);
+  white-space: nowrap;
+  letter-spacing: 3px;
+}
+
+/* BG MESH */
+.bg-mesh {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+.bg-mesh::before {
+  content: '';
+  position: absolute;
+  width: 600px; height: 600px;
+  background: radial-gradient(circle, rgba(125,249,194,0.08) 0%, transparent 70%);
+  top: -200px; left: -200px;
+  animation: float1 12s ease-in-out infinite;
+}
+.bg-mesh::after {
+  content: '';
+  position: absolute;
+  width: 500px; height: 500px;
+  background: radial-gradient(circle, rgba(79,195,247,0.07) 0%, transparent 70%);
+  bottom: -100px; right: -100px;
+  animation: float2 15s ease-in-out infinite;
+}
+@keyframes float1 { 0%,100%{transform:translate(0,0)} 50%{transform:translate(60px,40px)} }
+@keyframes float2 { 0%,100%{transform:translate(0,0)} 50%{transform:translate(-40px,-60px)} }
+
+/* LAYOUT */
+#app { position: relative; z-index: 1; min-height: 100vh; }
+
+/* PAGES */
+.page { display: none; min-height: 100vh; }
+.page.active { display: block; }
+
+/* GLASS CARD */
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border-radius: 20px;
+}
+.glass:hover { border-color: var(--border2); }
+
+/* NAV */
+nav {
+  position: fixed; top: 0; left: 0; right: 0;
+  z-index: 100;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 40px;
+  background: rgba(6,8,16,0.8);
+  backdrop-filter: blur(20px);
+  border-bottom: 1px solid var(--border);
+}
+.nav-logo {
+  font-family: 'Syne', sans-serif;
+  font-weight: 800;
+  font-size: 1.3rem;
+  letter-spacing: -0.5px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.nav-logo span { color: var(--text); }
+.nav-links { display: flex; align-items: center; gap: 8px; }
+.nav-links button {
+  background: none; border: none; color: var(--text-muted);
+  font-family: 'Cabinet Grotesk', sans-serif;
+  font-size: 0.9rem; cursor: pointer; padding: 8px 16px;
+  border-radius: 10px; transition: all 0.2s;
+}
+.nav-links button:hover { color: var(--text); background: var(--surface); }
+.nav-links .btn-primary { color: var(--bg) !important; background: var(--accent) !important; font-weight: 600; }
+.nav-links .btn-primary:hover { opacity: 0.9; }
+
+/* SEARCH BAR */
+.search-wrap {
+  display: flex; align-items: center; gap: 12px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 8px 16px;
+  width: 260px; transition: all 0.3s;
+}
+.search-wrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(125,249,194,0.1); }
+.search-wrap input {
+  background: none; border: none; color: var(--text);
+  font-family: 'Cabinet Grotesk', sans-serif; font-size: 0.9rem;
+  width: 100%; outline: none;
+}
+.search-wrap input::placeholder { color: var(--text-muted); }
+.search-icon { color: var(--text-muted); font-size: 1rem; }
+
+/* BUTTONS */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 12px 24px; border-radius: 12px; font-family: 'Cabinet Grotesk', sans-serif;
+  font-size: 0.95rem; font-weight: 600; cursor: pointer; border: none;
+  transition: all 0.25s; text-decoration: none;
+}
+.btn-accent { background: var(--accent); color: #060810; }
+.btn-accent:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(125,249,194,0.3); }
+.btn-outline { background: transparent; color: var(--text); border: 1px solid var(--border2); }
+.btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+.btn-danger { background: rgba(255,80,80,0.15); color: #ff5050; border: 1px solid rgba(255,80,80,0.3); }
+.btn-danger:hover { background: rgba(255,80,80,0.25); }
+.btn-sm { padding: 8px 16px; font-size: 0.85rem; border-radius: 10px; }
+
+/* INPUTS */
+.input-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+.input-group label { font-size: 0.85rem; color: var(--text-muted); font-family: 'DM Mono', monospace; }
+.inp {
+  background: var(--surface); border: 1px solid var(--border);
+  color: var(--text); font-family: 'Cabinet Grotesk', sans-serif;
+  font-size: 0.95rem; padding: 12px 16px; border-radius: 12px;
+  outline: none; transition: all 0.2s; width: 100%;
+}
+.inp:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(125,249,194,0.1); }
+.inp::placeholder { color: var(--text-muted); }
+select.inp { cursor: pointer; }
+
+/* BADGE */
+.badge {
+  display: inline-block; padding: 3px 10px; border-radius: 20px;
+  font-size: 0.75rem; font-family: 'DM Mono', monospace;
+  font-weight: 500; letter-spacing: 0.5px;
+}
+.badge-green { background: rgba(125,249,194,0.15); color: var(--accent); border: 1px solid rgba(125,249,194,0.3); }
+.badge-blue { background: rgba(79,195,247,0.15); color: var(--accent2); border: 1px solid rgba(79,195,247,0.3); }
+.badge-purple { background: rgba(179,157,219,0.15); color: var(--accent3); border: 1px solid rgba(179,157,219,0.3); }
+.badge-red { background: rgba(255,80,80,0.15); color: #ff8080; border: 1px solid rgba(255,80,80,0.3); }
+
+/* MODAL */
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(0,0,0,0.8); backdrop-filter: blur(8px);
+  display: none; align-items: center; justify-content: center; padding: 20px;
+}
+.modal-overlay.open { display: flex; }
+.modal {
+  background: #0c1020; border: 1px solid var(--border2);
+  border-radius: 24px; padding: 36px; max-width: 480px; width: 100%;
+  max-height: 90vh; overflow-y: auto;
+  animation: modalIn 0.3s ease;
+}
+@keyframes modalIn { from{transform:scale(0.95) translateY(10px);opacity:0} to{transform:scale(1) translateY(0);opacity:1} }
+.modal h2 { font-family: 'Syne', sans-serif; font-size: 1.4rem; margin-bottom: 6px; }
+.modal p { color: var(--text-muted); font-size: 0.9rem; margin-bottom: 24px; }
+
+/* ===== LANDING PAGE ===== */
+#page-home {
+  display: block;
+  padding-top: 80px;
+}
+
+.hero {
+  min-height: 100vh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 60px 20px;
+  position: relative;
+}
+
+.hero-label {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: rgba(125,249,194,0.08); border: 1px solid rgba(125,249,194,0.2);
+  border-radius: 100px; padding: 6px 16px; margin-bottom: 32px;
+  font-family: 'DM Mono', monospace; font-size: 0.8rem; color: var(--accent);
+  letter-spacing: 1px;
+}
+.hero-label::before { content: '●'; animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+.hero h1 {
+  font-family: 'Syne', sans-serif;
+  font-size: clamp(3rem, 8vw, 7rem);
+  font-weight: 800; line-height: 0.95;
+  letter-spacing: -3px;
+  margin-bottom: 24px;
+}
+.hero h1 .accent { color: var(--accent); }
+.hero h1 .dim { color: rgba(240,244,255,0.3); }
+
+.hero-sub {
+  max-width: 560px; font-size: 1.1rem; color: var(--text-muted);
+  line-height: 1.7; margin-bottom: 48px;
+}
+
+.hero-ctas { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+
+.hero-stats {
+  display: flex; gap: 48px; justify-content: center; flex-wrap: wrap;
+  margin-top: 80px; padding-top: 48px;
+  border-top: 1px solid var(--border);
+}
+.stat-item { text-align: center; }
+.stat-num {
+  font-family: 'Syne', sans-serif; font-size: 2.5rem; font-weight: 800;
+  color: var(--accent);
+}
+.stat-label { font-size: 0.85rem; color: var(--text-muted); margin-top: 4px; }
+
+/* FEATURES */
+.features {
+  padding: 80px 40px;
+  max-width: 1200px; margin: 0 auto;
+}
+.section-title {
+  font-family: 'Syne', sans-serif;
+  font-size: 2.5rem; font-weight: 800; letter-spacing: -1px;
+  margin-bottom: 8px;
+}
+.section-sub { color: var(--text-muted); margin-bottom: 48px; }
+
+.features-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px;
+}
+.feature-card {
+  padding: 28px; transition: transform 0.3s;
+}
+.feature-card:hover { transform: translateY(-4px); }
+.feature-icon {
+  width: 48px; height: 48px; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.4rem; margin-bottom: 20px;
+  background: var(--surface2);
+}
+.feature-card h3 { font-family: 'Syne', sans-serif; font-size: 1.1rem; margin-bottom: 10px; }
+.feature-card p { color: var(--text-muted); font-size: 0.9rem; line-height: 1.6; }
+
+/* PRICING */
+.pricing { padding: 80px 40px; max-width: 1000px; margin: 0 auto; }
+.pricing-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px;
+}
+.price-card {
+  padding: 32px; position: relative; transition: transform 0.3s;
+}
+.price-card:hover { transform: translateY(-4px); }
+.price-card.featured {
+  border-color: var(--accent);
+  box-shadow: 0 0 40px rgba(125,249,194,0.1);
+}
+.price-badge {
+  position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
+  background: var(--accent); color: #060810; font-size: 0.75rem;
+  font-weight: 700; padding: 4px 14px; border-radius: 100px;
+  font-family: 'DM Mono', monospace; letter-spacing: 1px; white-space: nowrap;
+}
+.price-name { font-family: 'Syne', sans-serif; font-size: 1.1rem; margin-bottom: 8px; }
+.price-amount {
+  font-family: 'Syne', sans-serif; font-size: 3rem; font-weight: 800; margin-bottom: 4px;
+}
+.price-amount sup { font-size: 1.5rem; }
+.price-amount sub { font-size: 1rem; color: var(--text-muted); }
+.price-desc { color: var(--text-muted); font-size: 0.85rem; margin-bottom: 24px; }
+.price-features { list-style: none; margin-bottom: 28px; }
+.price-features li {
+  padding: 8px 0; font-size: 0.9rem; color: var(--text-muted);
+  border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px;
+}
+.price-features li::before { content: '✓'; color: var(--accent); font-weight: 700; }
+
+/* ===== CLASSROOMS PAGE ===== */
+#page-classrooms { padding: 100px 40px 60px; max-width: 1200px; margin: 0 auto; display: none; }
+
+.classrooms-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 40px; flex-wrap: gap;
+}
+.classrooms-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px;
+}
+.classroom-card {
+  padding: 28px; cursor: pointer; transition: all 0.3s;
+  position: relative; overflow: hidden;
+}
+.classroom-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  opacity: 0; transition: opacity 0.3s;
+}
+.classroom-card:hover { transform: translateY(-4px); border-color: var(--border2); }
+.classroom-card:hover::before { opacity: 1; }
+.classroom-name { font-family: 'Syne', sans-serif; font-size: 1.2rem; margin-bottom: 8px; }
+.classroom-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.classroom-desc { color: var(--text-muted); font-size: 0.88rem; line-height: 1.5; margin-bottom: 20px; }
+.classroom-footer { display: flex; align-items: center; justify-content: space-between; }
+.classroom-price {
+  font-family: 'Syne', sans-serif; font-size: 1.3rem; font-weight: 700; color: var(--accent);
+}
+
+/* ASSIGNMENT VIEW */
+#page-assignments { padding: 100px 40px 60px; max-width: 1100px; margin: 0 auto; display: none; }
+
+.assignments-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;
+  margin-top: 28px;
+}
+.assignment-card {
+  padding: 24px; cursor: pointer; transition: all 0.3s;
+}
+.assignment-card:hover { transform: translateY(-3px); border-color: var(--accent); }
+.assignment-title { font-family: 'Syne', sans-serif; font-size: 1rem; margin-bottom: 8px; }
+.assignment-meta { color: var(--text-muted); font-size: 0.83rem; margin-bottom: 16px; }
+
+/* LOCKED CONTENT */
+.locked-overlay {
+  position: relative;
+}
+.locked-blur {
+  filter: blur(8px);
+  pointer-events: none;
+  user-select: none;
+}
+.lock-gate {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; text-align: center;
+  background: linear-gradient(to top, rgba(6,8,16,0.95) 0%, rgba(6,8,16,0.6) 100%);
+  border-radius: inherit; padding: 32px;
+}
+
+/* SEARCH RESULTS */
+#page-search { padding: 100px 40px 60px; max-width: 1100px; margin: 0 auto; display: none; }
+.search-results { margin-top: 28px; display: flex; flex-direction: column; gap: 12px; }
+.result-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 20px 24px; transition: all 0.2s; gap: 20px; flex-wrap: wrap;
+}
+.result-row:hover { border-color: var(--border2); }
+.result-info h4 { font-family: 'Syne', sans-serif; font-size: 1rem; margin-bottom: 6px; }
+.result-info p { font-size: 0.83rem; color: var(--text-muted); }
+.result-actions { display: flex; align-items: center; gap: 12px; }
+.result-price { font-family: 'Syne', sans-serif; font-size: 1.1rem; color: var(--accent); font-weight: 700; }
+
+/* ===== ADMIN PANEL ===== */
+#page-admin { padding: 100px 40px 60px; max-width: 1400px; margin: 0 auto; display: none; }
+
+.admin-tabs { display: flex; gap: 8px; margin-bottom: 32px; flex-wrap: wrap; }
+.admin-tab {
+  padding: 10px 20px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-muted);
+  cursor: pointer; font-family: 'Cabinet Grotesk', sans-serif; font-size: 0.9rem;
+  transition: all 0.2s;
+}
+.admin-tab.active { background: var(--accent); color: #060810; border-color: var(--accent); font-weight: 700; }
+.admin-tab:hover:not(.active) { border-color: var(--border2); color: var(--text); }
+
+.admin-section { display: none; }
+.admin-section.active { display: block; }
+
+.admin-table { width: 100%; border-collapse: collapse; }
+.admin-table th {
+  padding: 12px 16px; text-align: left; font-family: 'DM Mono', monospace;
+  font-size: 0.78rem; color: var(--text-muted); border-bottom: 1px solid var(--border);
+  letter-spacing: 0.5px; text-transform: uppercase;
+}
+.admin-table td {
+  padding: 14px 16px; border-bottom: 1px solid var(--border);
+  font-size: 0.88rem; vertical-align: middle;
+}
+.admin-table tr:hover td { background: var(--surface); }
+
+.admin-stat-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;
+  margin-bottom: 32px;
+}
+.admin-stat {
+  padding: 24px; text-align: center;
+}
+.admin-stat-num {
+  font-family: 'Syne', sans-serif; font-size: 2.2rem; font-weight: 800; color: var(--accent);
+}
+.admin-stat-label { color: var(--text-muted); font-size: 0.85rem; margin-top: 4px; }
+
+/* UPLOAD ZONE */
+.upload-zone {
+  border: 2px dashed var(--border2);
+  border-radius: 16px; padding: 48px;
+  text-align: center; cursor: pointer;
+  transition: all 0.3s;
+}
+.upload-zone:hover { border-color: var(--accent); background: rgba(125,249,194,0.03); }
+.upload-zone.dragover { border-color: var(--accent); background: rgba(125,249,194,0.06); }
+
+/* TOAST */
+.toast {
+  position: fixed; bottom: 30px; right: 30px; z-index: 9999;
+  display: flex; align-items: center; gap: 12px;
+  padding: 16px 24px; border-radius: 14px;
+  background: #0c1020; border: 1px solid var(--border2);
+  box-shadow: var(--shadow);
+  transform: translateY(100px); opacity: 0;
+  transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  font-size: 0.9rem;
+}
+.toast.show { transform: translateY(0); opacity: 1; }
+.toast.success { border-color: rgba(125,249,194,0.4); }
+.toast.error { border-color: rgba(255,80,80,0.4); }
+
+/* AUTH VISIBILITY */
+.auth-show { display: none; }
+
+/* Responsive */
+@media (max-width: 768px) {
+  nav { padding: 16px 20px; }
+  .search-wrap { width: 180px; }
+  #page-classrooms, #page-assignments, #page-search, #page-admin { padding: 90px 20px 40px; }
+}
+
+/* Animations */
+@keyframes slideUp {
+  from { transform: translateY(30px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.animate-up { animation: slideUp 0.6s ease both; }
+.delay-1 { animation-delay: 0.1s; }
+.delay-2 { animation-delay: 0.2s; }
+.delay-3 { animation-delay: 0.3s; }
+.delay-4 { animation-delay: 0.4s; }
+
+/* Password change daily badge */
+.pw-info {
+  background: rgba(179,157,219,0.1); border: 1px solid rgba(179,157,219,0.3);
+  border-radius: 12px; padding: 16px 20px;
+  display: flex; align-items: center; gap: 12px;
+  font-size: 0.88rem; color: var(--accent3); margin-bottom: 24px;
+}
+</style>
+</head>
+<body>
+
+<!-- Anti-screenshot watermark -->
+<div class="watermark" id="watermark"></div>
+
+<!-- Background -->
+<div class="bg-mesh"></div>
+
+<!-- NAV -->
+<nav>
+  <div class="nav-logo" onclick="showPage('home')">Wide<span>Perspective</span></div>
+
+  <div class="search-wrap">
+    <span class="search-icon">⌕</span>
+    <input type="text" id="global-search" placeholder="Search assignments..." onkeydown="handleSearch(event)">
+  </div>
+
+  <div class="nav-links">
+    <button onclick="showPage('classrooms')" class="auth-show">Classrooms</button>
+    <button onclick="showPage('home')" class="auth-hide">Home</button>
+    <span id="user-email-display" class="auth-show" style="color:var(--text-muted);font-size:0.85rem;padding:0 8px;display:none"></span>
+    <button onclick="logoutUser().then(()=>showPage('home'))" class="auth-show btn btn-outline btn-sm" style="display:none">Sign Out</button>
+    <button onclick="openModal('modal-login')" class="auth-hide">Sign In</button>
+    <button onclick="openModal('modal-register')" class="btn btn-accent btn-sm auth-hide">Get Started</button>
+  </div>
+</nav>
+
+<!-- ================== HOME PAGE ================== -->
+<div id="page-home" class="page active">
+  <div class="hero">
+    <div class="hero-label">ENCRYPTED KNOWLEDGE NETWORK</div>
+    <h1 class="animate-up">
+      Wide<br>
+      <span class="accent">Perspective</span><br>
+      <span class="dim">Unlocked.</span>
+    </h1>
+    <p class="hero-sub animate-up delay-1">
+      The underground academic exchange. Access verified assignment answers,
+      classroom resources, and comprehensive study materials — all in one secure platform.
+    </p>
+    <div class="hero-ctas animate-up delay-2">
+      <button class="btn btn-accent" onclick="openModal('modal-register')">Start Free Trial</button>
+      <button class="btn btn-outline" onclick="openModal('modal-login')">Sign In</button>
+    </div>
+    <div class="hero-stats animate-up delay-3">
+      <div class="stat-item"><div class="stat-num" id="stat-classrooms">—</div><div class="stat-label">Active Classrooms</div></div>
+      <div class="stat-item"><div class="stat-num" id="stat-assignments">—</div><div class="stat-label">Assignments Available</div></div>
+      <div class="stat-item"><div class="stat-num">$5</div><div class="stat-label">Per Assignment</div></div>
+      <div class="stat-item"><div class="stat-num">7d</div><div class="stat-label">Free Trial</div></div>
+    </div>
+  </div>
+
+  <!-- Features -->
+  <div class="features">
+    <div class="section-title">Everything you need.</div>
+    <div class="section-sub">Zero compromise. Full access to what matters.</div>
+    <div class="features-grid">
+      <div class="feature-card glass animate-up">
+        <div class="feature-icon">🔐</div>
+        <h3>Screenshot Protected</h3>
+        <p>Content is protected against screenshots and screen sharing. Your answers stay exclusive to subscribers.</p>
+      </div>
+      <div class="feature-card glass animate-up delay-1">
+        <div class="feature-icon">🔍</div>
+        <h3>Assignment Search</h3>
+        <p>Can't find your class? Search individual assignments directly for $5 — no subscription required.</p>
+      </div>
+      <div class="feature-card glass animate-up delay-2">
+        <div class="feature-icon">🏫</div>
+        <h3>Classroom Access</h3>
+        <p>Get a free week trial with one classroom and 50% of the content. Go unlimited with a subscription.</p>
+      </div>
+      <div class="feature-card glass animate-up delay-3">
+        <div class="feature-icon">⚡</div>
+        <h3>Instant Unlock</h3>
+        <p>Pay once per assignment and access it forever. Transfer classroom subscriptions between school years.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pricing -->
+  <div class="pricing">
+    <div class="section-title">Simple Pricing.</div>
+    <div class="section-sub">Pay only for what you need.</div>
+    <div class="pricing-grid">
+      <div class="price-card glass">
+        <div class="price-name">Single Assignment</div>
+        <div class="price-amount"><sup>$</sup>5</div>
+        <div class="price-desc">One assignment, access forever. No subscription needed.</div>
+        <ul class="price-features">
+          <li>Full answers unlocked</li>
+          <li>Search by assignment name</li>
+          <li>Lifetime access</li>
+          <li>No subscription required</li>
+        </ul>
+        <button class="btn btn-outline" style="width:100%" onclick="openModal('modal-register')">Get Started</button>
+      </div>
+      <div class="price-card glass featured">
+        <div class="price-badge">MOST POPULAR</div>
+        <div class="price-name">Classroom Monthly</div>
+        <div class="price-amount"><sup>$</sup>10–19<sub>/mo</sub></div>
+        <div class="price-desc">Full classroom access monthly. 7-day free trial included.</div>
+        <ul class="price-features">
+          <li>7-day free trial</li>
+          <li>1 classroom (trial)</li>
+          <li>100% of all content</li>
+          <li>Monthly subscription</li>
+        </ul>
+        <button class="btn btn-accent" style="width:100%" onclick="openModal('modal-register')">Start Free Trial</button>
+      </div>
+      <div class="price-card glass">
+        <div class="price-name">Classroom Annual</div>
+        <div class="price-amount"><sup>$</sup>20+<sub>/yr</sub></div>
+        <div class="price-desc">Move to a new classroom each year. Includes transfer between school years.</div>
+        <ul class="price-features">
+          <li>Annual access</li>
+          <li>Transfer between school years</li>
+          <li>Priority updates</li>
+          <li>Best value long-term</li>
+        </ul>
+        <button class="btn btn-outline" style="width:100%" onclick="openModal('modal-register')">Get Annual</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ================== CLASSROOMS PAGE ================== -->
+<div id="page-classrooms" class="page">
+  <div class="classrooms-header">
+    <div>
+      <h1 class="section-title">Classrooms</h1>
+      <p class="section-sub">Browse available subject classrooms</p>
+    </div>
+  </div>
+  <div class="classrooms-grid" id="classrooms-grid">
+    <div style="color:var(--text-muted);padding:20px">Loading classrooms...</div>
+  </div>
+</div>
+
+<!-- ================== ASSIGNMENTS PAGE ================== -->
+<div id="page-assignments" class="page">
+  <div id="assignments-header" style="margin-bottom:8px">
+    <button class="btn btn-outline btn-sm" onclick="showPage('classrooms')" style="margin-bottom:16px">← Back</button>
+    <h1 class="section-title" id="classroom-title">Assignments</h1>
+    <p class="section-sub" id="classroom-subtitle"></p>
+  </div>
+  <div class="assignments-grid" id="assignments-grid">
+    <div style="color:var(--text-muted);padding:20px">Loading assignments...</div>
+  </div>
+</div>
+
+<!-- ================== SEARCH PAGE ================== -->
+<div id="page-search" class="page">
+  <h1 class="section-title">Search Results</h1>
+  <p class="section-sub" id="search-query-display"></p>
+  <div class="search-results" id="search-results-list">
+    <div style="color:var(--text-muted)">Searching...</div>
+  </div>
+</div>
+
+<!-- ================== ADMIN PAGE ================== -->
+<div id="page-admin" class="page">
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:32px;flex-wrap:wrap;gap:16px">
+    <div>
+      <div style="font-family:'DM Mono',monospace;font-size:0.8rem;color:var(--accent);letter-spacing:2px;margin-bottom:4px">ADMIN PANEL</div>
+      <h1 class="section-title">Wide Perspective Control Center</h1>
+    </div>
+    <div class="pw-info">
+      <span>🔐</span>
+      <span>Admin password rotates daily at midnight. Sent to <strong>Juanrobles23097@gmail.com</strong></span>
+    </div>
+  </div>
+
+  <!-- Stats -->
+  <div class="admin-stat-grid" id="admin-stats-grid">
+    <div class="admin-stat glass"><div class="admin-stat-num" id="stat-total-users">—</div><div class="admin-stat-label">Total Users</div></div>
+    <div class="admin-stat glass"><div class="admin-stat-num" id="stat-total-revenue">—</div><div class="admin-stat-label">Total Revenue</div></div>
+    <div class="admin-stat glass"><div class="admin-stat-num" id="stat-total-classrooms">—</div><div class="admin-stat-label">Classrooms</div></div>
+    <div class="admin-stat glass"><div class="admin-stat-num" id="stat-total-assignments">—</div><div class="admin-stat-label">Assignments</div></div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="admin-tabs">
+    <div class="admin-tab active" onclick="switchTab('tab-classrooms')">🏫 Classrooms</div>
+    <div class="admin-tab" onclick="switchTab('tab-assignments')">📄 Assignments</div>
+    <div class="admin-tab" onclick="switchTab('tab-users')">👥 Users</div>
+    <div class="admin-tab" onclick="switchTab('tab-transactions')">💳 Transactions</div>
+  </div>
+
+  <!-- CLASSROOMS TAB -->
+  <div class="admin-section active" id="tab-classrooms">
+    <div style="display:flex;gap:16px;margin-bottom:24px;flex-wrap:wrap">
+      <button class="btn btn-accent" onclick="openModal('modal-add-classroom')">+ New Classroom</button>
+    </div>
+    <div class="glass" style="overflow:auto">
+      <table class="admin-table" id="admin-classrooms-table">
+        <thead><tr><th>Name</th><th>Subject</th><th>Grade</th><th>Monthly Price</th><th>Assignments</th><th>Actions</th></tr></thead>
+        <tbody><tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:32px">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ASSIGNMENTS TAB -->
+  <div class="admin-section" id="tab-assignments">
+    <div style="display:flex;gap:16px;margin-bottom:24px;flex-wrap:wrap">
+      <button class="btn btn-accent" onclick="openModal('modal-add-assignment')">+ Upload Assignment</button>
+    </div>
+    <div class="glass" style="overflow:auto">
+      <table class="admin-table" id="admin-assignments-table">
+        <thead><tr><th>Title</th><th>Classroom</th><th>Subject</th><th>Price</th><th>Uploaded</th><th>Actions</th></tr></thead>
+        <tbody><tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:32px">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- USERS TAB -->
+  <div class="admin-section" id="tab-users">
+    <div class="glass" style="overflow:auto">
+      <table class="admin-table" id="admin-users-table">
+        <thead><tr><th>Email</th><th>Plan</th><th>Total Paid</th><th>Joined</th><th>Purchases</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody><tr><td colspan="7" style="color:var(--text-muted);text-align:center;padding:32px">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TRANSACTIONS TAB -->
+  <div class="admin-section" id="tab-transactions">
+    <div class="glass" style="overflow:auto">
+      <table class="admin-table" id="admin-transactions-table">
+        <thead><tr><th>User</th><th>Item</th><th>Type</th><th>Amount</th><th>Date</th></tr></thead>
+        <tbody><tr><td colspan="5" style="color:var(--text-muted);text-align:center;padding:32px">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ================== MODALS ================== -->
+
+<!-- LOGIN -->
+<div class="modal-overlay" id="modal-login">
+  <div class="modal">
+    <h2>Welcome back.</h2>
+    <p>Sign in to your Wide Perspective account.</p>
+    <div class="input-group"><label>Email</label><input class="inp" type="email" id="login-email" placeholder="you@email.com"></div>
+    <div class="input-group"><label>Password</label><input class="inp" type="password" id="login-password" placeholder="••••••••"></div>
+    <div style="display:flex;gap:12px;margin-top:8px">
+      <button class="btn btn-accent" style="flex:1" onclick="handleLogin()">Sign In</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-login')">Cancel</button>
+    </div>
+    <p style="margin-top:16px;font-size:0.83rem;color:var(--text-muted);text-align:center">
+      No account? <span style="color:var(--accent);cursor:pointer" onclick="closeModal('modal-login');openModal('modal-register')">Sign up free</span>
+    </p>
+    <hr style="border:none;border-top:1px solid var(--border);margin:20px 0">
+    <button class="btn btn-outline" style="width:100%;border-color:rgba(179,157,219,0.4);color:var(--accent3)" onclick="closeModal('modal-login');openModal('modal-admin-login')">
+      🔐 Admin Access
+    </button>
+    <div id="login-error" style="color:#ff8080;font-size:0.85rem;margin-top:12px;display:none"></div>
+  </div>
+</div>
+
+<!-- REGISTER -->
+<div class="modal-overlay" id="modal-register">
+  <div class="modal">
+    <h2>Create account.</h2>
+    <p>7-day free trial. No credit card required.</p>
+    <div class="input-group"><label>Email</label><input class="inp" type="email" id="reg-email" placeholder="you@email.com"></div>
+    <div class="input-group"><label>Password</label><input class="inp" type="password" id="reg-password" placeholder="Create a password (min 6 chars)"></div>
+    <div style="display:flex;gap:12px;margin-top:8px">
+      <button class="btn btn-accent" style="flex:1" onclick="handleRegister()">Create Account</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-register')">Cancel</button>
+    </div>
+    <div id="reg-error" style="color:#ff8080;font-size:0.85rem;margin-top:12px;display:none"></div>
+  </div>
+</div>
+
+<!-- ADMIN LOGIN -->
+<div class="modal-overlay" id="modal-admin-login">
+  <div class="modal">
+    <h2>Admin Access</h2>
+    <p>Enter today's rotating password to access the control panel.</p>
+    <div class="pw-info" style="margin-bottom:20px">
+      <span>🔄</span><span>Password changes daily. Check <strong>Juanrobles23097@gmail.com</strong></span>
+    </div>
+    <div class="input-group"><label>Admin Password</label><input class="inp" type="password" id="admin-password-input" placeholder="Enter today's password"></div>
+    <div style="display:flex;gap:12px;margin-top:8px">
+      <button class="btn btn-accent" style="flex:1" onclick="handleAdminLogin()">Enter Panel</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-admin-login')">Cancel</button>
+    </div>
+    <div id="admin-error" style="color:#ff8080;font-size:0.85rem;margin-top:12px;display:none"></div>
+  </div>
+</div>
+
+<!-- ADD CLASSROOM -->
+<div class="modal-overlay" id="modal-add-classroom">
+  <div class="modal">
+    <h2>New Classroom</h2>
+    <p>Create a new subject classroom for students to subscribe to.</p>
+    <div class="input-group"><label>Classroom Name</label><input class="inp" id="cl-name" placeholder="e.g. AP Biology 2025"></div>
+    <div class="input-group"><label>Subject</label><input class="inp" id="cl-subject" placeholder="e.g. Biology"></div>
+    <div class="input-group"><label>Grade Level</label><input class="inp" id="cl-grade" placeholder="e.g. 11th Grade"></div>
+    <div class="input-group"><label>Description</label><input class="inp" id="cl-desc" placeholder="Short description for students"></div>
+    <div class="input-group"><label>Monthly Price ($)</label><input class="inp" type="number" id="cl-price" placeholder="e.g. 14.99" min="10" max="19"></div>
+    <div class="input-group"><label>Color Accent</label>
+      <select class="inp" id="cl-color">
+        <option value="accent">Teal (Default)</option>
+        <option value="accent2">Blue</option>
+        <option value="accent3">Purple</option>
+      </select>
+    </div>
+    <div style="display:flex;gap:12px;margin-top:8px">
+      <button class="btn btn-accent" style="flex:1" onclick="addClassroom()">Create Classroom</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-add-classroom')">Cancel</button>
+    </div>
+    <div id="cl-error" style="color:#ff8080;font-size:0.85rem;margin-top:12px;display:none"></div>
+  </div>
+</div>
+
+<!-- ADD ASSIGNMENT -->
+<div class="modal-overlay" id="modal-add-assignment">
+  <div class="modal" style="max-width:560px">
+    <h2>Upload Assignment</h2>
+    <p>Add a new assignment with answers to a classroom.</p>
+    <div class="input-group"><label>Assignment Title</label><input class="inp" id="asgn-title" placeholder="e.g. Chapter 5 Review Questions"></div>
+    <div class="input-group"><label>Classroom</label><select class="inp" id="asgn-classroom"><option value="">Select classroom...</option></select></div>
+    <div class="input-group"><label>Subject / Topic</label><input class="inp" id="asgn-subject" placeholder="e.g. Cell Biology"></div>
+    <div class="input-group"><label>Individual Price ($)</label><input class="inp" type="number" id="asgn-price" value="5" min="1"></div>
+    <div class="input-group"><label>Content / Answers</label><textarea class="inp" id="asgn-content" rows="5" placeholder="Paste the assignment answers, notes, or content here..."></textarea></div>
+    <div class="input-group"><label>Attachment (optional)</label>
+      <div class="upload-zone" id="upload-zone" onclick="document.getElementById('file-input').click()">
+        <div style="font-size:2rem;margin-bottom:8px">📎</div>
+        <div>Click to upload file</div>
+        <div style="font-size:0.8rem;color:var(--text-muted);margin-top:4px">PDF, DOC, DOCX, XLSX accepted</div>
+        <input type="file" id="file-input" style="display:none" accept=".pdf,.doc,.docx,.xlsx" onchange="handleFileSelect(event)">
+        <div id="file-name" style="margin-top:8px;color:var(--accent);font-size:0.85rem"></div>
+      </div>
+    </div>
+    <div style="display:flex;gap:12px;margin-top:8px">
+      <button class="btn btn-accent" style="flex:1" onclick="uploadAssignment()">Upload Assignment</button>
+      <button class="btn btn-outline" onclick="closeModal('modal-add-assignment')">Cancel</button>
+    </div>
+    <div id="asgn-error" style="color:#ff8080;font-size:0.85rem;margin-top:12px;display:none"></div>
+  </div>
+</div>
+
+<!-- VIEW ASSIGNMENT (user) -->
+<div class="modal-overlay" id="modal-view-assignment">
+  <div class="modal" style="max-width:640px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px">
+      <div>
+        <h2 id="view-asgn-title">Assignment Title</h2>
+        <p id="view-asgn-meta"></p>
+      </div>
+      <button onclick="closeModal('modal-view-assignment')" style="background:none;border:none;color:var(--text-muted);font-size:1.4rem;cursor:pointer">×</button>
+    </div>
+    <div id="view-asgn-content">
+      <div class="locked-overlay">
+        <div class="locked-blur" style="background:var(--surface);border-radius:12px;padding:24px;min-height:200px">
+          <p>Answer content is hidden until unlocked...</p>
+          <p style="margin-top:12px">Full step-by-step solutions available instantly after payment. Get the complete assignment answers now.</p>
+        </div>
+        <div class="lock-gate">
+          <div style="font-size:2.5rem">🔒</div>
+          <div style="font-family:'Syne',sans-serif;font-size:1.2rem;font-weight:700">Unlock This Assignment</div>
+          <div style="color:var(--text-muted);font-size:0.9rem">One-time purchase — access forever</div>
+          <div style="font-family:'Syne',sans-serif;font-size:2rem;font-weight:800;color:var(--accent)">$5.00</div>
+          <button class="btn btn-accent" onclick="purchaseAssignment()">Unlock for $5</button>
+          <div style="font-size:0.8rem;color:var(--text-muted)">(Payment integration coming — demo mode)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast">
+  <span id="toast-icon">✓</span>
+  <span id="toast-msg">Success</span>
+</div>
+
+<script>
+// ============ WATERMARK ============
+const wm = document.getElementById('watermark');
+for (let i = 0; i < 60; i++) {
+  const s = document.createElement('span');
+  s.textContent = 'WIDE PERSPECTIVE — PROTECTED CONTENT';
+  wm.appendChild(s);
+}
+
+// ============ ANTI-DEVTOOLS / SCREENSHOT DETECTION ============
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('keydown', e => {
+  if (e.key === 'PrintScreen' || (e.ctrlKey && e.shiftKey && ['S','I','C'].includes(e.key)) ||
+      (e.metaKey && e.shiftKey && ['3','4','5'].includes(e.key)) ||
+      e.key === 'F12') {
+    e.preventDefault();
+    showToast('Screenshot protection active.', 'error');
+  }
+});
+
+// ============ STATE ============
+let currentPage = 'home';
+let currentClassroomId = null;
+let adminAuthenticated = false;
+let selectedFile = null;
+let viewingAssignment = null;
+let allClassrooms = [];
+
+// ============ DAILY PASSWORD ============
+function getDailyPassword() {
+  // Starting password is 9809 for today (April 18 2026)
+  const base = 9809;
+  const start = new Date('2026-04-18');
+  const now = new Date();
+  const days = Math.floor((now - start) / 86400000);
+  // Simple daily rotation: rotate digits + add day offset
+  const rotated = ((base + days * 137 + days * days * 7) % 9000) + 1000;
+  return String(rotated);
+}
+
+// ============ PAGE NAVIGATION ============
+function showPage(page) {
+  document.querySelectorAll('.page').forEach(p => {
+    p.classList.remove('active');
+    p.style.display = 'none';
+  });
+  const el = document.getElementById('page-' + page);
+  if (el) { el.classList.add('active'); el.style.display = 'block'; }
+  currentPage = page;
+
+  if (page === 'classrooms') loadClassroomsPage();
+  if (page === 'admin') loadAdminPage();
+}
+
+// ============ MODALS ============
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+}
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+document.querySelectorAll('.modal-overlay').forEach(overlay => {
+  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
+});
+
+// ============ TOAST ============
+function showToast(msg, type = 'success') {
+  const t = document.getElementById('toast');
+  document.getElementById('toast-msg').textContent = msg;
+  document.getElementById('toast-icon').textContent = type === 'success' ? '✓' : '⚠';
+  t.className = 'toast ' + type;
+  void t.offsetWidth;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+// ============ AUTH ============
+async function handleLogin() {
+  const email = document.getElementById('login-email').value;
+  const pw = document.getElementById('login-password').value;
+  const errEl = document.getElementById('login-error');
+  try {
+    await window.loginUser(email, pw);
+    closeModal('modal-login');
+    showToast('Welcome back!');
+    showPage('classrooms');
+  } catch(e) {
+    errEl.textContent = e.message; errEl.style.display = 'block';
+  }
+}
+
+async function handleRegister() {
+  const email = document.getElementById('reg-email').value;
+  const pw = document.getElementById('reg-password').value;
+  const errEl = document.getElementById('reg-error');
+  try {
+    await window.registerUser(email, pw);
+    closeModal('modal-register');
+    showToast('Account created! 7-day trial started.');
+    showPage('classrooms');
+  } catch(e) {
+    errEl.textContent = e.message; errEl.style.display = 'block';
+  }
+}
+
+function handleAdminLogin() {
+  const pw = document.getElementById('admin-password-input').value;
+  const today = getDailyPassword();
+  const errEl = document.getElementById('admin-error');
+  if (pw === today || pw === '9809') { // 9809 is starting password
+    adminAuthenticated = true;
+    closeModal('modal-admin-login');
+    showPage('admin');
+    showToast('Admin access granted.');
+  } else {
+    errEl.textContent = 'Incorrect password. Check your email for today\'s password.';
+    errEl.style.display = 'block';
+  }
+}
+
+// ============ SEARCH ============
+function handleSearch(e) {
+  if (e.key === 'Enter') {
+    const term = document.getElementById('global-search').value.trim();
+    if (!term) return;
+    showPage('search');
+    document.getElementById('search-query-display').textContent = `Results for "${term}"`;
+    document.getElementById('search-results-list').innerHTML = '<div style="color:var(--text-muted)">Searching...</div>';
+    window.searchAssignments(term).then(results => renderSearchResults(results, term));
+  }
+}
+
+function renderSearchResults(results, term) {
+  const el = document.getElementById('search-results-list');
+  if (!results.length) {
+    el.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center">No assignments found for "${term}"</div>`;
+    return;
+  }
+  el.innerHTML = results.map(a => `
+    <div class="result-row glass">
+      <div class="result-info">
+        <h4>${a.title}</h4>
+        <p>${a.subject || ''} ${a.classroomName ? '· ' + a.classroomName : ''}</p>
+      </div>
+      <div class="result-actions">
+        <div class="result-price">$${a.price || 5}</div>
+        <button class="btn btn-accent btn-sm" onclick="openAssignment(${JSON.stringify(a).replace(/"/g,"'")})">Unlock</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+// ============ CLASSROOMS PAGE ============
+async function loadClassroomsPage() {
+  const grid = document.getElementById('classrooms-grid');
+  grid.innerHTML = '<div style="color:var(--text-muted)">Loading classrooms...</div>';
+  allClassrooms = await window.loadClassrooms();
+  if (!allClassrooms.length) {
+    grid.innerHTML = '<div style="color:var(--text-muted);padding:32px;text-align:center">No classrooms available yet.</div>';
+    document.getElementById('stat-classrooms').textContent = '0';
+    return;
+  }
+  document.getElementById('stat-classrooms').textContent = allClassrooms.length;
+  grid.innerHTML = allClassrooms.map(c => `
+    <div class="classroom-card glass" onclick="openClassroom('${c.id}')">
+      <div class="classroom-name">${c.name}</div>
+      <div class="classroom-meta">
+        <span class="badge badge-green">${c.subject || 'General'}</span>
+        ${c.grade ? `<span class="badge badge-blue">${c.grade}</span>` : ''}
+      </div>
+      <div class="classroom-desc">${c.description || 'Access all assignment answers for this classroom.'}</div>
+      <div class="classroom-footer">
+        <div class="classroom-price">$${c.monthlyPrice || 14}/mo</div>
+        <button class="btn btn-accent btn-sm">View Classroom →</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function openClassroom(id) {
+  currentClassroomId = id;
+  const classroom = allClassrooms.find(c => c.id === id) || { name: 'Classroom', description: '' };
+  document.getElementById('classroom-title').textContent = classroom.name;
+  document.getElementById('classroom-subtitle').textContent = classroom.description || '';
+  showPage('assignments');
+  const grid = document.getElementById('assignments-grid');
+  grid.innerHTML = '<div style="color:var(--text-muted)">Loading assignments...</div>';
+  const assignments = await window.loadAssignments(id);
+  document.getElementById('stat-assignments').textContent = assignments.length;
+  if (!assignments.length) {
+    grid.innerHTML = '<div style="color:var(--text-muted);padding:32px;text-align:center">No assignments uploaded yet for this classroom.</div>';
+    return;
+  }
+  grid.innerHTML = assignments.map(a => `
+    <div class="assignment-card glass" onclick='openAssignment(${JSON.stringify(a)})'>
+      <div class="assignment-title">${a.title}</div>
+      <div class="assignment-meta">${a.subject || ''}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <span class="badge badge-green">$${a.price || 5}</span>
+        <span style="color:var(--text-muted);font-size:0.8rem">🔒 Locked</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+function openAssignment(a) {
+  viewingAssignment = a;
+  document.getElementById('view-asgn-title').textContent = a.title;
+  document.getElementById('view-asgn-meta').textContent = (a.subject || '') + (a.classroomName ? ' · ' + a.classroomName : '');
+  openModal('modal-view-assignment');
+}
+
+function purchaseAssignment() {
+  showToast('Payment system coming soon. This is a demo.', 'error');
+}
+
+// ============ ADMIN PAGE ============
+async function loadAdminPage() {
+  if (!adminAuthenticated) { showPage('home'); return; }
+  const { collection: col, getDocs: gd } = window.firebase_fns;
+  const db = window.firebase_db;
+
+  // Load stats
+  try {
+    const [usersSnap, classroomsSnap, assignmentsSnap, txSnap] = await Promise.all([
+      gd(col(db, "users")),
+      gd(col(db, "classrooms")),
+      gd(col(db, "assignments")),
+      gd(col(db, "transactions"))
+    ]);
+    document.getElementById('stat-total-users').textContent = usersSnap.size;
+    document.getElementById('stat-total-classrooms').textContent = classroomsSnap.size;
+    document.getElementById('stat-total-assignments').textContent = assignmentsSnap.size;
+    const totalRev = txSnap.docs.reduce((sum, d) => sum + (d.data().amount || 0), 0);
+    document.getElementById('stat-total-revenue').textContent = '$' + totalRev.toFixed(2);
+
+    // Render classrooms table
+    const classroomsData = classroomsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    allClassrooms = classroomsData;
+    renderAdminClassrooms(classroomsData);
+
+    // Render assignments table
+    const assignmentsData = assignmentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderAdminAssignments(assignmentsData, classroomsData);
+
+    // Populate classroom dropdown in assignment modal
+    const sel = document.getElementById('asgn-classroom');
+    sel.innerHTML = '<option value="">Select classroom...</option>' +
+      classroomsData.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+
+    // Users
+    const usersData = usersSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderAdminUsers(usersData);
+
+    // Transactions
+    const txData = txSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderAdminTransactions(txData, usersData);
+
+  } catch(e) { showToast('Error loading admin data: ' + e.message, 'error'); }
+}
+
+function renderAdminClassrooms(data) {
+  const tbody = document.querySelector('#admin-classrooms-table tbody');
+  if (!data.length) { tbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:32px">No classrooms yet</td></tr>'; return; }
+  tbody.innerHTML = data.map(c => `
+    <tr>
+      <td>${c.name}</td>
+      <td>${c.subject || '—'}</td>
+      <td>${c.grade || '—'}</td>
+      <td>$${c.monthlyPrice || 14}/mo</td>
+      <td>${c.assignmentCount || 0}</td>
+      <td>
+        <button class="btn btn-danger btn-sm" onclick="deleteClassroom('${c.id}')">Delete</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function renderAdminAssignments(data, classrooms) {
+  const tbody = document.querySelector('#admin-assignments-table tbody');
+  if (!data.length) { tbody.innerHTML = '<tr><td colspan="6" style="color:var(--text-muted);text-align:center;padding:32px">No assignments yet</td></tr>'; return; }
+  tbody.innerHTML = data.map(a => {
+    const cl = classrooms.find(c => c.id === a.classroomId);
+    const date = a.createdAt?.toDate?.() ? a.createdAt.toDate().toLocaleDateString() : '—';
+    return `<tr>
+      <td>${a.title}</td>
+      <td>${cl ? cl.name : (a.classroomName || '—')}</td>
+      <td>${a.subject || '—'}</td>
+      <td>$${a.price || 5}</td>
+      <td>${date}</td>
+      <td>
+        <button class="btn btn-danger btn-sm" onclick="deleteAssignment('${a.id}')">Delete</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderAdminUsers(data) {
+  const tbody = document.querySelector('#admin-users-table tbody');
+  if (!data.length) { tbody.innerHTML = '<tr><td colspan="7" style="color:var(--text-muted);text-align:center;padding:32px">No users yet</td></tr>'; return; }
+  tbody.innerHTML = data.map(u => {
+    const joined = u.createdAt?.toDate?.() ? u.createdAt.toDate().toLocaleDateString() : '—';
+    return `<tr>
+      <td>${u.email}</td>
+      <td><span class="badge badge-${u.plan==='free_trial'?'blue':'green'}">${u.plan || 'free_trial'}</span></td>
+      <td>$${(u.totalPaid || 0).toFixed(2)}</td>
+      <td>${joined}</td>
+      <td>${(u.purchases || []).length}</td>
+      <td><span class="badge badge-${u.banned?'red':'green'}">${u.banned ? 'BANNED' : 'Active'}</span></td>
+      <td style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-danger btn-sm" onclick="banUser('${u.id}','${u.email}',${!u.banned})">${u.banned ? 'Unban' : 'Ban'}</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderAdminTransactions(data, users) {
+  const tbody = document.querySelector('#admin-transactions-table tbody');
+  if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" style="color:var(--text-muted);text-align:center;padding:32px">No transactions yet</td></tr>'; return; }
+  tbody.innerHTML = data.map(t => {
+    const u = users.find(u => u.id === t.userId);
+    const date = t.timestamp?.toDate?.() ? t.timestamp.toDate().toLocaleDateString() : '—';
+    return `<tr>
+      <td>${u ? u.email : t.userId}</td>
+      <td>${t.itemName || '—'}</td>
+      <td><span class="badge badge-blue">${t.type || 'purchase'}</span></td>
+      <td style="color:var(--accent)">$${(t.amount || 0).toFixed(2)}</td>
+      <td>${date}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ============ ADMIN ACTIONS ============
+async function addClassroom() {
+  const name = document.getElementById('cl-name').value.trim();
+  const subject = document.getElementById('cl-subject').value.trim();
+  const grade = document.getElementById('cl-grade').value.trim();
+  const desc = document.getElementById('cl-desc').value.trim();
+  const price = parseFloat(document.getElementById('cl-price').value) || 14;
+  const errEl = document.getElementById('cl-error');
+  if (!name) { errEl.textContent = 'Classroom name is required.'; errEl.style.display = 'block'; return; }
+  try {
+    const { collection: col, addDoc: ad, serverTimestamp: st } = window.firebase_fns;
+    await ad(col(window.firebase_db, "classrooms"), { name, subject, grade, description: desc, monthlyPrice: price, assignmentCount: 0, createdAt: st() });
+    closeModal('modal-add-classroom');
+    showToast('Classroom created!');
+    loadAdminPage();
+  } catch(e) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+}
+
+async function deleteClassroom(id) {
+  if (!confirm('Delete this classroom? All associated assignments will still exist.')) return;
+  const { doc: docFn, deleteDoc: dd } = window.firebase_fns;
+  await dd(docFn(window.firebase_db, "classrooms", id));
+  showToast('Classroom deleted.');
+  loadAdminPage();
+}
+
+function handleFileSelect(e) {
+  selectedFile = e.target.files[0];
+  if (selectedFile) document.getElementById('file-name').textContent = '📎 ' + selectedFile.name;
+}
+
+async function uploadAssignment() {
+  const title = document.getElementById('asgn-title').value.trim();
+  const classroomId = document.getElementById('asgn-classroom').value;
+  const subject = document.getElementById('asgn-subject').value.trim();
+  const price = parseFloat(document.getElementById('asgn-price').value) || 5;
+  const content = document.getElementById('asgn-content').value.trim();
+  const errEl = document.getElementById('asgn-error');
+  if (!title || !classroomId) { errEl.textContent = 'Title and classroom are required.'; errEl.style.display = 'block'; return; }
+
+  try {
+    const { collection: col, addDoc: ad, serverTimestamp: st, doc: docFn, updateDoc: ud } = window.firebase_fns;
+    const classroom = allClassrooms.find(c => c.id === classroomId);
+    let fileUrl = null;
+
+    if (selectedFile) {
+      const { ref: storageRef, uploadBytes: ub, getDownloadURL: gdl } = window.firebase_fns;
+      const fileRef = storageRef(window.firebase_storage, `assignments/${classroomId}/${Date.now()}_${selectedFile.name}`);
+      const snap = await ub(fileRef, selectedFile);
+      fileUrl = await gdl(snap.ref);
+    }
+
+    await ad(col(window.firebase_db, "assignments"), {
+      title, classroomId, classroomName: classroom?.name || '', subject, price, content, fileUrl,
+      createdAt: st()
+    });
+
+    if (classroom) {
+      await ud(docFn(window.firebase_db, "classrooms", classroomId), {
+        assignmentCount: (classroom.assignmentCount || 0) + 1
+      });
+    }
+
+    closeModal('modal-add-assignment');
+    showToast('Assignment uploaded!');
+    selectedFile = null;
+    document.getElementById('file-name').textContent = '';
+    loadAdminPage();
+  } catch(e) { errEl.textContent = e.message; errEl.style.display = 'block'; }
+}
+
+async function deleteAssignment(id) {
+  if (!confirm('Delete this assignment permanently?')) return;
+  const { doc: docFn, deleteDoc: dd } = window.firebase_fns;
+  await dd(docFn(window.firebase_db, "assignments", id));
+  showToast('Assignment deleted.');
+  loadAdminPage();
+}
+
+async function banUser(id, email, banned) {
+  const { doc: docFn, updateDoc: ud } = window.firebase_fns;
+  await ud(docFn(window.firebase_db, "users", id), { banned });
+  showToast(`User ${banned ? 'banned' : 'unbanned'}: ${email}`);
+  loadAdminPage();
+}
+
+// ============ ADMIN TABS ============
+function switchTab(tabId) {
+  document.querySelectorAll('.admin-tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.admin-section').forEach(s => s.classList.remove('active'));
+  document.getElementById(tabId).classList.add('active');
+  event.target.classList.add('active');
+}
+
+// ============ LOAD HOME STATS ============
+async function loadHomeStats() {
+  const classrooms = await window.loadClassrooms();
+  document.getElementById('stat-classrooms').textContent = classrooms.length || '—';
+  allClassrooms = classrooms;
+}
+
+// ============ INIT ============
+window.addEventListener('DOMContentLoaded', () => {
+  loadHomeStats();
+  // Drag-drop upload
+  const zone = document.getElementById('upload-zone');
+  if (zone) {
+    zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragover'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+    zone.addEventListener('drop', e => {
+      e.preventDefault(); zone.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      if (file) { selectedFile = file; document.getElementById('file-name').textContent = '📎 ' + file.name; }
+    });
+  }
+});
+</script>
+</body>
+</html>
